@@ -1,0 +1,33 @@
+[package]
+name = "cli"
+description = "The `app` binary: serve the API, run migrations, seed data, export OpenAPI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "app"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+api.workspace = true
+application.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+domain.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[features]
+default = ["postgres", "sqlite"]
+postgres = ["api/postgres"]
+mysql = ["api/mysql"]
+sqlite = ["api/sqlite"]
+mongo = ["api/mongo"]
+all-backends = ["api/all-backends"]
+
+[lints]
+workspace = true

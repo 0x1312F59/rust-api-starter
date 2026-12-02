@@ -1,0 +1,47 @@
+# Defaults for every environment. Values here mirror the built-in defaults in
+# crates/api/src/config.rs; edit to taste.
+#
+# Load order (later wins): built-in → config/default.toml →
+# config/{APP_ENV}.toml → environment (APP_SECTION__KEY, DATABASE_URL, PORT).
+
+env = "development"
+
+[server]
+host = "0.0.0.0"
+port = 8080
+request_timeout_secs = 30
+body_limit_bytes = 1048576
+trust_proxy_headers = false
+
+[database]
+# postgres:// | mysql:// | mariadb:// | sqlite:// | mongodb:// | memory://
+url = "sqlite://app.db?mode=rwc"
+max_connections = 10
+connect_timeout_secs = 5
+auto_migrate = true
+
+[jwt]
+# Development default only: production refuses to start with it.
+secret = "dev-only-insecure-secret-change-me-0123456789"
+issuer = "rust-api-starter"
+access_ttl_secs = 900          # 15 minutes
+refresh_ttl_secs = 2592000     # 30 days
+
+[cors]
+origins = ["*"]
+
+[rate_limit]
+enabled = true
+per_second = 20
+burst = 40
+
+[docs]
+enabled = true
+# basic_auth = "user:password"
+
+[metrics]
+enabled = true
+
+[log]
+format = "pretty"              # pretty | json
+level = "info,api=debug,tower_http=info"

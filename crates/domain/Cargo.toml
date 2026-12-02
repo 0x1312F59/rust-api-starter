@@ -1,0 +1,24 @@
+[package]
+name = "domain"
+description = "Entities, business rules and repository ports. No web or database dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+utoipa = { version = "6", optional = true }
+uuid.workspace = true
+
+[features]
+# Derives `utoipa::ToSchema` on the public enums so the HTTP layer can use
+# them in its OpenAPI document without mirror types.
+openapi = ["dep:utoipa"]
+
+[lints]
+workspace = true

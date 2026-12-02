@@ -1,0 +1,26 @@
+[package]
+name = "infra-sql"
+description = "SQL repository backend (PostgreSQL, MySQL/MariaDB, SQLite) built on SeaORM."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+domain.workspace = true
+migration.workspace = true
+sea-orm = { version = "2", default-features = false, features = ["macros", "runtime-tokio-rustls", "with-chrono", "with-uuid"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[features]
+default = ["postgres", "mysql", "sqlite"]
+postgres = ["sea-orm/sqlx-postgres", "migration/postgres"]
+mysql = ["sea-orm/sqlx-mysql", "migration/mysql"]
+sqlite = ["sea-orm/sqlx-sqlite", "migration/sqlite"]
+
+[lints]
+workspace = true

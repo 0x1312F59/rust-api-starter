@@ -1,0 +1,54 @@
+[package]
+name = "api"
+description = "HTTP layer: Axum router, middleware, OpenAPI/Swagger, config and backend bootstrap."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+application.workspace = true
+axum = { version = "0.8", features = ["macros"] }
+base64.workspace = true
+chrono.workspace = true
+domain = { workspace = true, features = ["openapi"] }
+figment = { version = "0.10", features = ["env", "toml"] }
+infra-memory.workspace = true
+infra-mongo = { workspace = true, optional = true }
+infra-sql = { workspace = true, optional = true }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["compression-gzip", "cors", "limit", "request-id", "timeout", "trace", "util"] }
+tower_governor = "0.8"
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+utoipa = { version = "6", features = ["chrono", "uuid"] }
+utoipa-axum = "0.3"
+utoipa-scalar = { version = "0.4", features = ["axum"] }
+utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
+uuid.workspace = true
+validator = { version = "0.21", features = ["derive"] }
+
+[dev-dependencies]
+figment = { version = "0.10", features = ["env", "test", "toml"] }
+insta = { version = "1", features = ["json"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+tempfile = "3"
+
+[features]
+default = ["postgres", "sqlite"]
+postgres = ["dep:infra-sql", "infra-sql/postgres"]
+mysql = ["dep:infra-sql", "infra-sql/mysql"]
+sqlite = ["dep:infra-sql", "infra-sql/sqlite"]
+mongo = ["dep:infra-mongo"]
+all-backends = ["postgres", "mysql", "sqlite", "mongo"]
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "migration"
+description = "Portable schema migrations (PostgreSQL, MySQL/MariaDB, SQLite) written with sea-orm-migration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sea-orm-migration = { version = "2", default-features = false, features = ["runtime-tokio-rustls"] }
+
+[features]
+default = ["postgres", "mysql", "sqlite"]
+postgres = ["sea-orm-migration/sqlx-postgres"]
+mysql = ["sea-orm-migration/sqlx-mysql"]
+sqlite = ["sea-orm-migration/sqlx-sqlite"]
+
+[lints]
+workspace = true
