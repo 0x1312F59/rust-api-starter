@@ -4,6 +4,12 @@
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # chrono is flagged unmaintained. It is also a direct dependency of
+    # SeaORM, sea-query and sqlx, so replacing it here would not remove it.
+    # Revisit when the SQL stack offers a maintained alternative (jiff/time).
+    { id = "RUSTSEC-2026-0543", reason = "transitive via SeaORM/sqlx; no drop-in replacement yet" },
+]
 
 [licenses]
 version = 2
@@ -13,6 +19,7 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "CC0-1.0",
     "ISC",
     "Zlib",
     "Unicode-3.0",
@@ -25,6 +32,8 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Workspace crates depend on each other by path; they are never published.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
