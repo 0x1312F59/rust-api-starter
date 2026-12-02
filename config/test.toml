@@ -3,3 +3,6 @@ enabled = false
 
 [log]
 level = "warn"
+
+[mail]
+driver = "memory"

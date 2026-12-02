@@ -3,6 +3,7 @@
 #   docker compose up --build                          # API on SQLite (no DB container)
 #   DB=postgres make up                                # API + PostgreSQL
 #   docker compose --profile mysql up -d mysql         # just a database, for `make test-all`
+#   make mail                                          # Mailpit: SMTP :51025, inbox http://localhost:58025
 #
 # Host ports are offset (55432, 53306, ...) to avoid clashing with databases
 # already running on the machine.
@@ -26,6 +27,14 @@ services:
       APP_DATABASE__AUTO_MIGRATE: "true"
       APP_DOCS__ENABLED: "true"
       APP_DOCS__BASIC_AUTH: ${APP_DOCS__BASIC_AUTH:-}
+      # `log` prints emails; with `make mail` running, APP_MAIL__DRIVER=smtp
+      # delivers them to Mailpit instead.
+      APP_MAIL__DRIVER: ${APP_MAIL__DRIVER:-log}
+      APP_MAIL__SMTP__HOST: ${APP_MAIL__SMTP__HOST:-mailpit}
+      APP_MAIL__SMTP__PORT: ${APP_MAIL__SMTP__PORT:-1025}
+      APP_MAIL__SMTP__TLS: ${APP_MAIL__SMTP__TLS:-none}
+      # Served over plain HTTP locally; enable behind TLS.
+      APP_SECURITY__HSTS: ${APP_SECURITY__HSTS:-false}
     ports:
       - "${API_PORT:-8080}:8080"
     volumes:
@@ -93,6 +102,12 @@ services:
         - --eval
         - "try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]}).ok }"
       <<: *healthcheck
+
+  # Fake SMTP server with a web inbox, for trying the email flows.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    profiles: [mail]
+    ports: ["51025:1025", "58025:8025"]
 
 volumes:
   api-data:

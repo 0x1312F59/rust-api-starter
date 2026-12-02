@@ -1,10 +1,14 @@
 //! Request extractors: validated JSON/query bodies and the authenticated
 //! caller.
 
-use application::Actor;
+use std::net::{IpAddr, SocketAddr};
+
+use application::{Actor, ClientMeta};
 use axum::{
     Json,
-    extract::{FromRequest, FromRequestParts, Query, Request, rejection::JsonRejection},
+    extract::{
+        ConnectInfo, FromRequest, FromRequestParts, Query, Request, rejection::JsonRejection,
+    },
     http::{header, request::Parts},
 };
 use domain::User;
@@ -80,5 +84,48 @@ impl FromRequestParts<AppState> for AuthUser {
             })?;
         let (actor, user) = state.services.auth.authenticate(token).await?;
         Ok(Self { actor, user })
+    }
+}
+
+/// User agent and IP of the caller, recorded on login sessions. The IP comes
+/// from `X-Forwarded-For` / `X-Real-IP` only when
+/// `server.trust_proxy_headers` is set.
+pub struct ClientInfo(pub ClientMeta);
+
+impl FromRequestParts<AppState> for ClientInfo {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let header = |name: &str| {
+            parts
+                .headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let forwarded = || {
+            header("x-forwarded-for")
+                .and_then(|v| v.split(',').next().map(|s| s.trim().to_owned()))
+                .or_else(|| header("x-real-ip"))
+                .and_then(|v| v.parse::<IpAddr>().ok())
+        };
+        let peer = || {
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|c| c.0.ip())
+        };
+        let ip = if state.config.server.trust_proxy_headers {
+            forwarded().or_else(peer)
+        } else {
+            peer()
+        };
+        Ok(Self(ClientMeta {
+            user_agent: header("user-agent"),
+            ip: ip.map(|ip| ip.to_string()),
+        }))
     }
 }

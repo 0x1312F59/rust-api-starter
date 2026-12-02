@@ -31,6 +31,29 @@ pub struct AuthConfig {
     pub issuer: String,
     pub access_ttl: TimeDelta,
     pub refresh_ttl: TimeDelta,
+    /// Refuse to log in users who have not verified their email.
+    pub require_verified_email: bool,
+}
+
+/// Where a login or refresh came from; stored on the session so users can
+/// recognise (and revoke) their devices.
+#[derive(Debug, Clone, Default)]
+pub struct ClientMeta {
+    pub user_agent: Option<String>,
+    pub ip: Option<String>,
+}
+
+impl ClientMeta {
+    fn clean(value: Option<String>, max: usize) -> Option<String> {
+        value
+            .map(|v| {
+                v.chars()
+                    .filter(|c| !c.is_control())
+                    .take(max)
+                    .collect::<String>()
+            })
+            .filter(|v| !v.trim().is_empty())
+    }
 }
 
 /// JWT access-token claims.
@@ -42,6 +65,8 @@ pub struct Claims {
     pub iat: i64,
     pub exp: i64,
     pub jti: Uuid,
+    /// Session id, shared by every token of one login.
+    pub sid: Uuid,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +132,7 @@ impl AuthService {
             name,
             role,
             is_active: true,
+            email_verified_at: None,
             created_at: now,
             updated_at: now,
         };
@@ -123,7 +149,12 @@ impl AuthService {
         self.create_user(email, password, name, Role::User).await
     }
 
-    pub async fn login(&self, email: &str, password: &str) -> ServiceResult<(User, TokenPair)> {
+    pub async fn login(
+        &self,
+        email: &str,
+        password: &str,
+        meta: ClientMeta,
+    ) -> ServiceResult<(User, TokenPair)> {
         let email = email.trim().to_lowercase();
         let user = self.repos.users.find_by_email(&email).await?;
 
@@ -141,12 +172,17 @@ impl AuthService {
         if !user.is_active {
             return Err(ServiceError::Unauthorized("account is disabled".into()));
         }
-        let pair = self.issue_pair(&user).await?;
+        if self.cfg.require_verified_email && user.email_verified_at.is_none() {
+            return Err(ServiceError::Forbidden(
+                "verify your email address before logging in".into(),
+            ));
+        }
+        let pair = self.issue_pair(&user, meta).await?;
         Ok((user, pair))
     }
 
     /// Exchanges a refresh token for a new pair, rotating the refresh token.
-    pub async fn refresh(&self, refresh_token: &str) -> ServiceResult<TokenPair> {
+    pub async fn refresh(&self, refresh_token: &str, meta: ClientMeta) -> ServiceResult<TokenPair> {
         let invalid = || ServiceError::Unauthorized("invalid refresh token".into());
         let now = time::now();
         let stored = self
@@ -173,7 +209,10 @@ impl AuthService {
             .filter(|u| u.is_active)
             .ok_or_else(invalid)?;
 
-        let (raw, record) = self.new_refresh_token(user.id, now)?;
+        // The new token continues the same session.
+        let (raw, mut record) = self.new_refresh_token(user.id, now, meta)?;
+        record.session_id = stored.session_id;
+        record.session_started_at = stored.session_started_at;
         if !self.repos.tokens.rotate(stored.id, &record, now).await? {
             // Lost a race against another refresh with the same token.
             self.revoke_family(user.id, now).await?;
@@ -182,7 +221,7 @@ impl AuthService {
             ));
         }
         Ok(TokenPair {
-            access_token: self.access_token(&user, now)?,
+            access_token: self.access_token(&user, record.session_id, now)?,
             access_expires_in: self.cfg.access_ttl.num_seconds(),
             refresh_token: raw,
             refresh_expires_in: self.cfg.refresh_ttl.num_seconds(),
@@ -215,7 +254,9 @@ impl AuthService {
             .await?
             .filter(|u| u.is_active)
             .ok_or_else(|| ServiceError::Unauthorized("user not found or disabled".into()))?;
-        Ok((Actor::from(&user), user))
+        let mut actor = Actor::from(&user);
+        actor.session_id = Some(claims.sid);
+        Ok((actor, user))
     }
 
     pub fn decode(&self, access_token: &str) -> ServiceResult<Claims> {
@@ -224,19 +265,19 @@ impl AuthService {
             .map_err(|e| ServiceError::Unauthorized(format!("invalid access token: {e}")))
     }
 
-    async fn issue_pair(&self, user: &User) -> ServiceResult<TokenPair> {
+    async fn issue_pair(&self, user: &User, meta: ClientMeta) -> ServiceResult<TokenPair> {
         let now = time::now();
-        let (raw, record) = self.new_refresh_token(user.id, now)?;
+        let (raw, record) = self.new_refresh_token(user.id, now, meta)?;
         self.repos.tokens.insert(&record).await?;
         Ok(TokenPair {
-            access_token: self.access_token(user, now)?,
+            access_token: self.access_token(user, record.session_id, now)?,
             access_expires_in: self.cfg.access_ttl.num_seconds(),
             refresh_token: raw,
             refresh_expires_in: self.cfg.refresh_ttl.num_seconds(),
         })
     }
 
-    fn access_token(&self, user: &User, now: DateTime<Utc>) -> ServiceResult<String> {
+    fn access_token(&self, user: &User, sid: Uuid, now: DateTime<Utc>) -> ServiceResult<String> {
         let claims = Claims {
             sub: user.id,
             role: user.role,
@@ -244,38 +285,48 @@ impl AuthService {
             iat: now.timestamp(),
             exp: (now + self.cfg.access_ttl).timestamp(),
             jti: new_id(),
+            sid,
         };
         jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &self.keys.encoding)
             .map_err(|e| ServiceError::Internal(format!("jwt encode: {e}")))
     }
 
+    /// A new token that starts its own session; `refresh` overrides the
+    /// session fields to continue an existing one.
     fn new_refresh_token(
         &self,
         user_id: Uuid,
         now: DateTime<Utc>,
+        meta: ClientMeta,
     ) -> ServiceResult<(String, RefreshToken)> {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|e| ServiceError::Internal(format!("rng: {e}")))?;
-        let raw = URL_SAFE_NO_PAD.encode(bytes);
+        let raw = random_token()?;
+        let id = new_id();
         let record = RefreshToken {
-            id: new_id(),
+            id,
             user_id,
             token_hash: hash_token(&raw),
             expires_at: now + self.cfg.refresh_ttl,
             revoked_at: None,
             created_at: now,
+            session_id: id,
+            session_started_at: now,
+            user_agent: ClientMeta::clean(meta.user_agent, 255),
+            ip: ClientMeta::clean(meta.ip, 64),
         };
         Ok((raw, record))
     }
 
     async fn revoke_family(&self, user_id: Uuid, now: DateTime<Utc>) -> ServiceResult<()> {
         tracing::warn!(%user_id, "refresh token reuse detected, revoking all sessions");
-        self.repos.tokens.revoke_all_for_user(user_id, now).await?;
+        self.repos
+            .tokens
+            .revoke_all_for_user(user_id, None, now)
+            .await?;
         Ok(())
     }
 }
 
-fn normalize_email(email: &str) -> ServiceResult<String> {
+pub(crate) fn normalize_email(email: &str) -> ServiceResult<String> {
     let email = email.trim().to_lowercase();
     let valid = email.len() <= 254
         && email
@@ -298,12 +349,19 @@ pub fn check_password_policy(password: &str) -> ServiceResult<()> {
     Ok(())
 }
 
-fn hash_token(raw: &str) -> String {
+/// 256 random bits, base64url-encoded.
+pub(crate) fn random_token() -> ServiceResult<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| ServiceError::Internal(format!("rng: {e}")))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+pub(crate) fn hash_token(raw: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(raw.as_bytes()))
 }
 
 /// Argon2 is deliberately slow; run it off the async executor.
-async fn hash_password(password: String) -> ServiceResult<String> {
+pub(crate) async fn hash_password(password: String) -> ServiceResult<String> {
     tokio::task::spawn_blocking(move || {
         Argon2::default()
             .hash_password(password.as_bytes())
@@ -314,7 +372,7 @@ async fn hash_password(password: String) -> ServiceResult<String> {
     .map_err(|e| ServiceError::Internal(format!("hash task: {e}")))?
 }
 
-async fn verify_password(password: String, hash: String) -> ServiceResult<bool> {
+pub(crate) async fn verify_password(password: String, hash: String) -> ServiceResult<bool> {
     tokio::task::spawn_blocking(move || {
         Argon2::default()
             .verify_password(password.as_bytes(), hash.as_str())
@@ -347,6 +405,7 @@ mod tests {
                 issuer: "test".into(),
                 access_ttl: TimeDelta::minutes(15),
                 refresh_ttl: TimeDelta::days(7),
+                require_verified_email: false,
             },
         )
         .unwrap()
@@ -363,7 +422,7 @@ mod tests {
         assert_ne!(user.password_hash, "password123");
 
         let (_, pair) = auth
-            .login("alice@example.com", "password123")
+            .login("alice@example.com", "password123", ClientMeta::default())
             .await
             .unwrap();
         let (actor, _) = auth.authenticate(&pair.access_token).await.unwrap();
@@ -386,8 +445,14 @@ mod tests {
     async fn wrong_password_and_unknown_email_look_the_same() {
         let auth = service();
         auth.register("a@b.io", "password123", "A").await.unwrap();
-        let e1 = auth.login("a@b.io", "wrong-password").await.unwrap_err();
-        let e2 = auth.login("nobody@b.io", "password123").await.unwrap_err();
+        let e1 = auth
+            .login("a@b.io", "wrong-password", ClientMeta::default())
+            .await
+            .unwrap_err();
+        let e2 = auth
+            .login("nobody@b.io", "password123", ClientMeta::default())
+            .await
+            .unwrap_err();
         assert!(matches!(e1, ServiceError::InvalidCredentials));
         assert!(matches!(e2, ServiceError::InvalidCredentials));
     }
@@ -396,32 +461,55 @@ mod tests {
     async fn refresh_rotates_and_detects_reuse() {
         let auth = service();
         auth.register("a@b.io", "password123", "A").await.unwrap();
-        let (_, first) = auth.login("a@b.io", "password123").await.unwrap();
+        let (_, first) = auth
+            .login("a@b.io", "password123", ClientMeta::default())
+            .await
+            .unwrap();
 
-        let second = auth.refresh(&first.refresh_token).await.unwrap();
+        let second = auth
+            .refresh(&first.refresh_token, ClientMeta::default())
+            .await
+            .unwrap();
         assert_ne!(second.refresh_token, first.refresh_token);
 
         // Replaying the rotated token revokes the whole family ...
-        let err = auth.refresh(&first.refresh_token).await.unwrap_err();
+        let err = auth
+            .refresh(&first.refresh_token, ClientMeta::default())
+            .await
+            .unwrap_err();
         assert!(matches!(err, ServiceError::Unauthorized(m) if m.contains("reuse")));
         // ... including the token that was still valid.
-        assert!(auth.refresh(&second.refresh_token).await.is_err());
+        assert!(
+            auth.refresh(&second.refresh_token, ClientMeta::default())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn logout_revokes_refresh_token() {
         let auth = service();
         auth.register("a@b.io", "password123", "A").await.unwrap();
-        let (_, pair) = auth.login("a@b.io", "password123").await.unwrap();
+        let (_, pair) = auth
+            .login("a@b.io", "password123", ClientMeta::default())
+            .await
+            .unwrap();
         auth.logout(&pair.refresh_token).await.unwrap();
-        assert!(auth.refresh(&pair.refresh_token).await.is_err());
+        assert!(
+            auth.refresh(&pair.refresh_token, ClientMeta::default())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn tampered_token_is_rejected() {
         let auth = service();
         auth.register("a@b.io", "password123", "A").await.unwrap();
-        let (_, pair) = auth.login("a@b.io", "password123").await.unwrap();
+        let (_, pair) = auth
+            .login("a@b.io", "password123", ClientMeta::default())
+            .await
+            .unwrap();
         let mut token = pair.access_token;
         token.push('x');
         assert!(auth.authenticate(&token).await.is_err());

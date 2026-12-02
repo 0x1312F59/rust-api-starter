@@ -32,6 +32,15 @@ help: ## Show this help
 run: ## Run the API locally (DB=sqlite|memory|postgres|mysql|mariadb|mongo)
 	DATABASE_URL='$(URL_$(DB))' cargo run -p cli --features all-backends -- serve
 
+.PHONY: worker
+worker: ## Run only the background job worker (DB=...)
+	DATABASE_URL='$(URL_$(DB))' cargo run -p cli --features all-backends -- worker
+
+.PHONY: mail
+mail: ## Start Mailpit (SMTP localhost:51025, inbox http://localhost:58025)
+	$(COMPOSE) --profile mail up -d --wait mailpit
+	@echo "Inbox: http://localhost:58025  (run with APP_MAIL__DRIVER=smtp APP_MAIL__SMTP__PORT=51025 APP_MAIL__SMTP__TLS=none)"
+
 .PHONY: seed
 seed: ## Create demo accounts + sample data (DB=...)
 	DATABASE_URL='$(URL_$(DB))' cargo run -p cli --features all-backends -- seed

@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! app serve                     # run the HTTP server (default)
+//! app worker                    # run only the background job worker
 //! app migrate up|down|fresh|status
 //! app seed                      # demo admin + user with sample data
 //! app create-admin --email ... --name ...   # password from APP_ADMIN_PASSWORD or prompt-free flag
@@ -26,8 +27,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the HTTP server.
+    /// Run the HTTP server (plus the job worker when
+    /// `jobs.embedded_worker` is on).
     Serve,
+    /// Run only the background job worker. Scale these separately from the
+    /// API and set `APP_JOBS__EMBEDDED_WORKER=false` on the API.
+    Worker,
     /// Manage the database schema (SQL migrations / MongoDB indexes).
     Migrate {
         #[command(subcommand)]
@@ -101,6 +106,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => api::serve(config).await,
+        Command::Worker => api::run_worker(config).await,
         Command::Migrate { action } => migrate(&config, action).await,
         Command::Seed => seed(config).await,
         Command::CreateAdmin {

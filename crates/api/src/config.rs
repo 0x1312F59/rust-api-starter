@@ -40,6 +40,10 @@ pub struct Config {
     pub server: ServerConfig,
     pub database: DatabaseConfig,
     pub jwt: JwtConfig,
+    pub account: AccountConfig,
+    pub mail: MailConfig,
+    pub jobs: JobsConfig,
+    pub security: SecurityConfig,
     pub cors: CorsConfig,
     pub rate_limit: RateLimitConfig,
     pub docs: DocsConfig,
@@ -77,6 +81,80 @@ pub struct JwtConfig {
     pub issuer: String,
     pub access_ttl_secs: i64,
     pub refresh_ttl_secs: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountConfig {
+    /// Product name used in email subjects.
+    pub app_name: String,
+    /// Base URL of the client app that handles the email links
+    /// (`/verify-email?token=...`, `/reset-password?token=...`).
+    pub frontend_url: String,
+    pub verify_ttl_secs: i64,
+    pub reset_ttl_secs: i64,
+    /// Refuse to log in until the email address is verified.
+    pub require_verified_email: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailDriver {
+    /// Write emails to the log (development).
+    Log,
+    /// Send through an SMTP server.
+    Smtp,
+    /// Keep emails in process memory (tests).
+    Memory,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SmtpTls {
+    /// Plain connection upgraded with STARTTLS (port 587). Required.
+    Starttls,
+    /// TLS from the first byte (port 465).
+    Tls,
+    /// No encryption: local relays and Mailpit only.
+    None,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailConfig {
+    pub driver: MailDriver,
+    /// `From` header, e.g. `"Acme <no-reply@acme.dev>"`.
+    pub from: String,
+    pub smtp: SmtpConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    pub tls: SmtpTls,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub timeout_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobsConfig {
+    /// Run the job worker inside `app serve`. Turn off when running
+    /// dedicated `app worker` processes instead.
+    pub embedded_worker: bool,
+    pub poll_interval_ms: u64,
+    pub batch_size: u32,
+    /// A claimed job is handed to another worker after this long.
+    pub lock_secs: i64,
+    /// Finished jobs are deleted after this many days.
+    pub retention_days: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityConfig {
+    /// Send `Strict-Transport-Security`. Enable only when served over HTTPS.
+    pub hsts: bool,
+    /// How long a stored `Idempotency-Key` response is replayed.
+    pub idempotency_ttl_secs: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +223,36 @@ impl Default for Config {
                 access_ttl_secs: 15 * 60,
                 refresh_ttl_secs: 30 * 24 * 3600,
             },
+            account: AccountConfig {
+                app_name: "Rust API Starter".into(),
+                frontend_url: "http://localhost:3000".into(),
+                verify_ttl_secs: 24 * 3600,
+                reset_ttl_secs: 30 * 60,
+                require_verified_email: false,
+            },
+            mail: MailConfig {
+                driver: MailDriver::Log,
+                from: "Rust API Starter <no-reply@localhost>".into(),
+                smtp: SmtpConfig {
+                    host: "localhost".into(),
+                    port: 587,
+                    tls: SmtpTls::Starttls,
+                    username: None,
+                    password: None,
+                    timeout_secs: 10,
+                },
+            },
+            jobs: JobsConfig {
+                embedded_worker: true,
+                poll_interval_ms: 1000,
+                batch_size: 10,
+                lock_secs: 300,
+                retention_days: 7,
+            },
+            security: SecurityConfig {
+                hsts: false,
+                idempotency_ttl_secs: 24 * 3600,
+            },
             cors: CorsConfig {
                 origins: vec!["*".into()],
             },
@@ -197,6 +305,11 @@ impl Config {
         {
             cfg.docs.basic_auth = None;
         }
+        for v in [&mut cfg.mail.smtp.username, &mut cfg.mail.smtp.password] {
+            if v.as_deref().is_some_and(|s| s.is_empty()) {
+                *v = None;
+            }
+        }
         cfg.validate()?;
         Ok(cfg)
     }
@@ -219,6 +332,24 @@ impl Config {
             && (self.rate_limit.per_second == 0 || self.rate_limit.burst == 0)
         {
             bail!("rate_limit.per_second and rate_limit.burst must be positive");
+        }
+        if self.account.verify_ttl_secs <= 0
+            || self.account.reset_ttl_secs <= 0
+            || self.security.idempotency_ttl_secs <= 0
+        {
+            bail!("account and idempotency lifetimes must be positive");
+        }
+        if !self.account.frontend_url.starts_with("http://")
+            && !self.account.frontend_url.starts_with("https://")
+        {
+            bail!("account.frontend_url must be an http(s) URL");
+        }
+        if self.jobs.batch_size == 0 || self.jobs.lock_secs <= 0 || self.jobs.poll_interval_ms == 0
+        {
+            bail!("jobs.batch_size, jobs.lock_secs and jobs.poll_interval_ms must be positive");
+        }
+        if self.env == AppEnv::Production && self.mail.driver == MailDriver::Memory {
+            bail!("mail.driver = \"memory\" is for tests; use smtp (or log) in production");
         }
         if let Some(creds) = &self.docs.basic_auth
             && !creds.contains(':')
@@ -249,6 +380,25 @@ impl Config {
             issuer: self.jwt.issuer.clone(),
             access_ttl: chrono::TimeDelta::seconds(self.jwt.access_ttl_secs),
             refresh_ttl: chrono::TimeDelta::seconds(self.jwt.refresh_ttl_secs),
+            require_verified_email: self.account.require_verified_email,
+        }
+    }
+
+    pub fn account_config(&self) -> application::AccountConfig {
+        application::AccountConfig {
+            app_name: self.account.app_name.clone(),
+            frontend_url: self.account.frontend_url.clone(),
+            verify_ttl: chrono::TimeDelta::seconds(self.account.verify_ttl_secs),
+            reset_ttl: chrono::TimeDelta::seconds(self.account.reset_ttl_secs),
+        }
+    }
+
+    pub fn worker_config(&self) -> application::WorkerConfig {
+        application::WorkerConfig {
+            poll_interval: Duration::from_millis(self.jobs.poll_interval_ms),
+            batch_size: self.jobs.batch_size,
+            lock_for: chrono::TimeDelta::seconds(self.jobs.lock_secs),
+            retention: chrono::TimeDelta::days(self.jobs.retention_days),
         }
     }
 }

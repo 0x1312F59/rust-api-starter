@@ -137,7 +137,7 @@ impl TaskListQuery {
 
 /// Distinguishes "field absent" (`None`) from "field is null" (`Some(None)`)
 /// in PATCH bodies, so clients can clear nullable fields.
-fn nullable<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+pub fn nullable<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
     D: Deserializer<'de>,
@@ -220,6 +220,69 @@ pub struct LoginResponse {
     pub tokens: TokenResponse,
 }
 
+// ---------------------------------------------------------------- account
+
+/// A token from an email link.
+#[derive(Debug, Deserialize, ToSchema, Validate)]
+pub struct VerifyEmailRequest {
+    #[validate(length(min = 1, max = 256))]
+    pub token: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema, Validate)]
+pub struct ForgotPasswordRequest {
+    #[validate(length(min = 1, max = 254))]
+    #[schema(example = "jane@example.com")]
+    pub email: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema, Validate)]
+pub struct ResetPasswordRequest {
+    #[validate(length(min = 1, max = 256))]
+    pub token: String,
+    #[validate(length(min = 8, max = 128, message = "must be 8-128 characters"))]
+    #[schema(min_length = 8, max_length = 128)]
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema, Validate)]
+pub struct ChangePasswordRequest {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+    #[validate(length(min = 8, max = 128, message = "must be 8-128 characters"))]
+    #[schema(min_length = 8, max_length = 128)]
+    pub new_password: String,
+}
+
+/// A logged-in device.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionResponse {
+    pub id: Uuid,
+    /// When the user logged in on this device.
+    pub started_at: DateTime<Utc>,
+    /// Last login or token refresh.
+    pub last_seen_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub user_agent: Option<String>,
+    pub ip: Option<String>,
+    /// `true` for the session making this request.
+    pub current: bool,
+}
+
+impl From<application::Session> for SessionResponse {
+    fn from(s: application::Session) -> Self {
+        Self {
+            id: s.id,
+            started_at: s.started_at,
+            last_seen_at: s.last_seen_at,
+            expires_at: s.expires_at,
+            user_agent: s.user_agent,
+            ip: s.ip,
+            current: s.current,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- users
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -231,6 +294,8 @@ pub struct UserResponse {
     pub name: String,
     pub role: Role,
     pub is_active: bool,
+    /// When the email address was verified; `null` while unverified.
+    pub email_verified_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -243,6 +308,7 @@ impl From<User> for UserResponse {
             name: u.name,
             role: u.role,
             is_active: u.is_active,
+            email_verified_at: u.email_verified_at,
             created_at: u.created_at,
             updated_at: u.updated_at,
         }

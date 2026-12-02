@@ -13,4 +13,8 @@ pub mod time;
 pub use error::RepoError;
 pub use model::*;
 pub use page::{Page, PageRequest, SortDir};
-pub use repo::{Database, ProjectRepo, Repos, TaskRepo, TokenRepo, UserRepo};
+pub use repo::{
+    AllRepos, Database, IdempotencyRepo, JobRepo, OneTimeTokenRepo, ProjectRepo, Repos, TaskRepo,
+    TokenRepo, UserRepo,
+};
+// xtask:domain-modules

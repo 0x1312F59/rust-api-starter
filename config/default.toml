@@ -27,6 +27,35 @@ issuer = "rust-api-starter"
 access_ttl_secs = 900          # 15 minutes
 refresh_ttl_secs = 2592000     # 30 days
 
+[account]
+app_name = "Rust API Starter"
+frontend_url = "http://localhost:3000"   # email links: {frontend_url}/verify-email?token=...
+verify_ttl_secs = 86400        # 24 hours
+reset_ttl_secs = 1800          # 30 minutes
+require_verified_email = false
+
+[mail]
+driver = "log"                 # log | smtp | memory (tests)
+from = "Rust API Starter <no-reply@localhost>"
+
+[mail.smtp]
+host = "localhost"
+port = 587
+tls = "starttls"               # starttls | tls | none (local relays only)
+# username / password: set APP_MAIL__SMTP__USERNAME / APP_MAIL__SMTP__PASSWORD
+timeout_secs = 10
+
+[jobs]
+embedded_worker = true         # run the worker inside `app serve`
+poll_interval_ms = 1000
+batch_size = 10
+lock_secs = 300                # a claimed job is retried by another worker after this
+retention_days = 7
+
+[security]
+hsts = false                   # Strict-Transport-Security; enable only behind HTTPS
+idempotency_ttl_secs = 86400
+
 [cors]
 origins = ["*"]
 

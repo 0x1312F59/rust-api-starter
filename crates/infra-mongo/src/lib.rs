@@ -7,11 +7,14 @@
 //! cluster. The bundled docker-compose runs a single-node replica set.
 
 mod docs;
+mod system;
+// xtask:mongo-modules
 
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+pub(crate) use docs::{IdempotencyDoc, JobDoc, OneTimeTokenDoc};
 use docs::{ProjectDoc, TaskDoc, TokenDoc, UserDoc, bdt, buuid};
 use domain::{
     Database, Page, PageRequest, Project, ProjectFilter, ProjectRepo, RefreshToken, RepoError,
@@ -97,6 +100,8 @@ impl MongoStore {
             )
             .await
             .map_err(map_err)?;
+        self.system_indexes().await?;
+        // xtask:mongo-indexes
         Ok(())
     }
 
@@ -122,6 +127,7 @@ impl MongoStore {
     fn tasks(&self) -> Collection<TaskDoc> {
         self.db.collection("tasks")
     }
+    // xtask:mongo-collections
 }
 
 /// Maps driver errors; duplicate key (11000) becomes a conflict.
@@ -305,15 +311,67 @@ impl TokenRepo for MongoStore {
             .map_err(map_err)
     }
 
-    async fn revoke_all_for_user(&self, user_id: Uuid, now: DateTime<Utc>) -> RepoResult<()> {
+    async fn revoke_all_for_user(
+        &self,
+        user_id: Uuid,
+        except_session: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> RepoResult<()> {
+        let mut filter = doc! { "user_id": buuid(user_id), "revoked_at": null };
+        if let Some(keep) = except_session {
+            filter.insert("session_id", doc! { "$ne": buuid(keep) });
+        }
         self.tokens()
-            .update_many(
-                doc! { "user_id": buuid(user_id), "revoked_at": null },
-                doc! { "$set": { "revoked_at": bdt(now) } },
-            )
+            .update_many(filter, doc! { "$set": { "revoked_at": bdt(now) } })
             .await
             .map(|_| ())
             .map_err(map_err)
+    }
+
+    async fn list_active_for_user(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> RepoResult<Vec<RefreshToken>> {
+        let docs: Vec<TokenDoc> = self
+            .tokens()
+            .find(doc! {
+                "user_id": buuid(user_id),
+                "revoked_at": null,
+                "expires_at": { "$gt": bdt(now) },
+            })
+            .sort(doc! { "_id": -1 })
+            .await
+            .map_err(map_err)?
+            .try_collect()
+            .await
+            .map_err(map_err)?;
+        Ok(docs.into_iter().map(RefreshToken::from).collect())
+    }
+
+    async fn revoke_session(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> RepoResult<bool> {
+        let res = self
+            .tokens()
+            .update_many(
+                doc! {
+                    "user_id": buuid(user_id),
+                    "revoked_at": null,
+                    "$or": [
+                        { "session_id": buuid(session_id) },
+                        // Pre-session documents: the token id is the session id.
+                        { "session_id": null, "_id": buuid(session_id) },
+                    ],
+                },
+                doc! { "$set": { "revoked_at": bdt(now) } },
+            )
+            .await
+            .map_err(map_err)?;
+        Ok(res.modified_count > 0)
     }
 }
 

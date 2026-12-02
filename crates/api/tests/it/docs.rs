@@ -71,14 +71,33 @@ fn every_operation_is_fully_documented() {
         if secured {
             assert!(responses.contains_key("401"), "{name}: secured but no 401");
         }
+        let idempotent = op["parameters"]
+            .as_array()
+            .is_some_and(|ps| ps.iter().any(|p| p["name"] == "Idempotency-Key"));
+        assert_eq!(
+            idempotent,
+            secured && method == "post" && path.starts_with("/api/"),
+            "{name}: Idempotency-Key documented on the wrong operations"
+        );
         if path.starts_with("/api/") {
             assert!(
                 responses.contains_key("429"),
                 "{name}: rate limited but no 429"
             );
         }
+        const PUBLIC_AUTH: &[&str] = &[
+            "register",
+            "login",
+            "refresh",
+            "logout",
+            "verify-email",
+            "forgot-password",
+            "reset-password",
+        ];
         let public = path.starts_with("/health")
-            || path.starts_with("/api/v1/auth/") && !path.ends_with("/me");
+            || path
+                .strip_prefix("/api/v1/auth/")
+                .is_some_and(|rest| PUBLIC_AUTH.contains(&rest));
         assert_eq!(secured, !public, "{name}: unexpected security requirement");
     }
 }

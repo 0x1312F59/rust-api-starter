@@ -8,6 +8,8 @@
 mod convert;
 mod entities;
 mod repos;
+mod system;
+// xtask:sql-modules
 
 use std::{sync::Arc, time::Duration};
 

@@ -8,9 +8,19 @@ use crate::{ServiceError, ServiceResult};
 pub struct Actor {
     pub id: Uuid,
     pub role: Role,
+    /// The login session behind the request, when known (from the JWT).
+    pub session_id: Option<Uuid>,
 }
 
 impl Actor {
+    pub fn new(id: Uuid, role: Role) -> Self {
+        Self {
+            id,
+            role,
+            session_id: None,
+        }
+    }
+
     pub fn is_admin(&self) -> bool {
         self.role == Role::Admin
     }
@@ -31,9 +41,6 @@ impl Actor {
 
 impl From<&User> for Actor {
     fn from(u: &User) -> Self {
-        Self {
-            id: u.id,
-            role: u.role,
-        }
+        Self::new(u.id, u.role)
     }
 }

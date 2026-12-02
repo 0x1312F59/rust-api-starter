@@ -86,6 +86,8 @@ pub struct User {
     pub name: String,
     pub role: Role,
     pub is_active: bool,
+    /// Set once the user proves they own the address.
+    pub email_verified_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -93,13 +95,91 @@ pub struct User {
 /// A refresh token. Only the SHA-256 hash of the token is persisted, so a
 /// leaked database does not leak usable tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// A *session* is the chain of tokens produced by rotation: every token in
+/// the chain shares `session_id`, and at most one of them is unrevoked.
 pub struct RefreshToken {
     pub id: Uuid,
     pub user_id: Uuid,
     pub token_hash: String,
     pub expires_at: DateTime<Utc>,
     pub revoked_at: Option<DateTime<Utc>>,
+    /// When this token was issued (i.e. the session's last activity).
     pub created_at: DateTime<Utc>,
+    pub session_id: Uuid,
+    /// When the session began (the login).
+    pub session_started_at: DateTime<Utc>,
+    pub user_agent: Option<String>,
+    pub ip: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenPurpose {
+    VerifyEmail,
+    ResetPassword,
+}
+string_enum!(TokenPurpose { VerifyEmail => "verify_email", ResetPassword => "reset_password" });
+
+/// Single-use token sent by email (verification, password reset). Only the
+/// hash is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OneTimeToken {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub purpose: TokenPurpose,
+    pub token_hash: String,
+    pub expires_at: DateTime<Utc>,
+    pub used_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    Pending,
+    Running,
+    Done,
+    Failed,
+}
+string_enum!(JobStatus { Pending => "pending", Running => "running", Done => "done", Failed => "failed" });
+
+/// A unit of background work, persisted in the same database as everything
+/// else so enqueueing needs no extra infrastructure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+    pub id: Uuid,
+    /// Handler name, e.g. `email.send`.
+    pub kind: String,
+    /// JSON payload for the handler.
+    pub payload: String,
+    pub status: JobStatus,
+    /// Times the job has been claimed so far.
+    pub attempts: u32,
+    pub max_attempts: u32,
+    /// Not claimed before this time (used for retry backoff).
+    pub run_at: DateTime<Utc>,
+    /// While running: the claim expires at this time, after which another
+    /// worker may take the job over (the first one is assumed dead).
+    pub locked_until: Option<DateTime<Utc>>,
+    pub last_error: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A stored response for an `Idempotency-Key`. `status == None` means the
+/// first request with this key is still being processed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdempotencyRecord {
+    /// Hash of (caller, client key).
+    pub key: String,
+    /// Hash of (method, path, body) of the first request.
+    pub fingerprint: String,
+    pub status: Option<u16>,
+    pub content_type: Option<String>,
+    pub body: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +234,12 @@ mod tests {
         }
         for p in TaskPriority::ALL {
             assert_eq!(p.as_str().parse::<TaskPriority>(), Ok(*p));
+        }
+        for p in TokenPurpose::ALL {
+            assert_eq!(p.as_str().parse::<TokenPurpose>(), Ok(*p));
+        }
+        for j in JobStatus::ALL {
+            assert_eq!(j.as_str().parse::<JobStatus>(), Ok(*j));
         }
         for r in Role::ALL {
             assert_eq!(r.as_str().parse::<Role>(), Ok(*r));

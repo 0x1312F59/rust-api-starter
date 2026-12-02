@@ -18,7 +18,7 @@ use utoipa::{
     Modify, OpenApi,
     openapi::{
         self, ContentBuilder, RefOr, ResponseBuilder,
-        path::Operation,
+        path::{Operation, ParameterBuilder, ParameterIn},
         schema::Ref,
         security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
     },
@@ -42,6 +42,7 @@ pub const OPENAPI_PATH: &str = "/openapi.json";
     tags(
         (name = "Health", description = "Liveness and readiness probes"),
         (name = "Auth", description = "Registration, login and token lifecycle"),
+        (name = "Account", description = "Email verification, password reset and change, sessions"),
         (name = "Users", description = "User administration"),
         (name = "Projects", description = "Projects owned by the caller"),
         (name = "Tasks", description = "Tasks inside a project"),
@@ -101,6 +102,12 @@ pub fn add_common_responses(api: &mut openapi::OpenApi) {
         )),
     );
     components.responses.insert(
+        "IdempotencyConflict".into(),
+        RefOr::T(problem(
+            "A request with the same Idempotency-Key is still being processed",
+        )),
+    );
+    components.responses.insert(
         "InternalError".into(),
         RefOr::T(problem("Unexpected server error")),
     );
@@ -122,6 +129,34 @@ pub fn add_common_responses(api: &mut openapi::OpenApi) {
                 insert_ref(op, "429", "TooManyRequests");
             }
             insert_ref(op, "500", "InternalError");
+        }
+        // Authenticated POSTs accept an Idempotency-Key (see `idempotency`).
+        if let Some(op) = item.post.as_mut()
+            && path.starts_with("/api/")
+            && op.security.as_ref().is_some_and(|s| !s.is_empty())
+        {
+            op.parameters.get_or_insert_with(Vec::new).push(RefOr::T(
+                ParameterBuilder::new()
+                    .name("Idempotency-Key")
+                    .parameter_in(ParameterIn::Header)
+                    .description(Some(
+                        "Unique key (1-255 chars) that makes a retry of this request return \
+                         the first response instead of running it again. Stored per user for \
+                         `security.idempotency_ttl_secs`; replays carry \
+                         `Idempotent-Replayed: true`.",
+                    ))
+                    .schema(Some(
+                        utoipa::openapi::ObjectBuilder::new()
+                            .schema_type(utoipa::openapi::schema::Type::String)
+                            .min_length(Some(1))
+                            .max_length(Some(255)),
+                    ))
+                    .build(),
+            ));
+            op.responses
+                .responses
+                .entry("409".into())
+                .or_insert_with(|| RefOr::Ref(Ref::from_response_name("IdempotencyConflict")));
         }
     }
 }

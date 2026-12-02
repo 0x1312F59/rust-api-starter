@@ -106,7 +106,7 @@ mod tests {
     use infra_memory::MemoryStore;
 
     fn actor(role: Role) -> Actor {
-        Actor { id: new_id(), role }
+        Actor::new(new_id(), role)
     }
 
     #[tokio::test]

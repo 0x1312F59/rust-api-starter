@@ -6,11 +6,16 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod account;
 mod auth;
 mod common;
 mod docs;
 mod health;
+mod idempotency;
 mod ops;
 mod projects;
+mod security;
 mod tasks;
 mod users;
+
+// xtask:test-modules

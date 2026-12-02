@@ -14,9 +14,13 @@ use std::{
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use domain::{
-    Database, Page, PageRequest, Project, ProjectFilter, ProjectRepo, RefreshToken, RepoError,
-    Repos, SortDir, Task, TaskFilter, TaskRepo, TokenRepo, User, UserRepo, repo::RepoResult,
+    Database, IdempotencyRecord, Job, OneTimeToken, Page, PageRequest, Project, ProjectFilter,
+    ProjectRepo, RefreshToken, RepoError, Repos, SortDir, Task, TaskFilter, TaskRepo, TokenRepo,
+    User, UserRepo, repo::RepoResult,
 };
+
+mod system;
+// xtask:memory-modules
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -25,6 +29,10 @@ struct State {
     tokens: BTreeMap<Uuid, RefreshToken>,
     projects: BTreeMap<Uuid, Project>,
     tasks: BTreeMap<Uuid, Task>,
+    one_time_tokens: BTreeMap<Uuid, OneTimeToken>,
+    jobs: BTreeMap<Uuid, Job>,
+    idempotency: BTreeMap<String, IdempotencyRecord>,
+    // xtask:memory-state
 }
 
 #[derive(Default)]
@@ -174,13 +182,48 @@ impl TokenRepo for MemoryStore {
         Ok(())
     }
 
-    async fn revoke_all_for_user(&self, user_id: Uuid, now: DateTime<Utc>) -> RepoResult<()> {
+    async fn revoke_all_for_user(
+        &self,
+        user_id: Uuid,
+        except_session: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> RepoResult<()> {
         for t in self.write().tokens.values_mut() {
-            if t.user_id == user_id {
+            if t.user_id == user_id && Some(t.session_id) != except_session {
                 t.revoked_at.get_or_insert(now);
             }
         }
         Ok(())
+    }
+
+    async fn list_active_for_user(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> RepoResult<Vec<RefreshToken>> {
+        Ok(self
+            .read()
+            .tokens
+            .values()
+            .filter(|t| t.user_id == user_id && t.revoked_at.is_none() && t.expires_at > now)
+            .cloned()
+            .collect())
+    }
+
+    async fn revoke_session(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> RepoResult<bool> {
+        let mut revoked = false;
+        for t in self.write().tokens.values_mut() {
+            if t.user_id == user_id && t.session_id == session_id && t.revoked_at.is_none() {
+                t.revoked_at = Some(now);
+                revoked = true;
+            }
+        }
+        Ok(revoked)
     }
 }
 
@@ -289,6 +332,7 @@ mod tests {
             name: "n".into(),
             role: Role::User,
             is_active: true,
+            email_verified_at: None,
             created_at: t,
             updated_at: t,
         }

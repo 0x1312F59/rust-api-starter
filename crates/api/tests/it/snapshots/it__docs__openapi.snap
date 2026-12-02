@@ -5,6 +5,16 @@ expression: sorted(spec)
 {
   "components": {
     "responses": {
+      "IdempotencyConflict": {
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "description": "A request with the same Idempotency-Key is still being processed"
+      },
       "InternalError": {
         "content": {
           "application/problem+json": {
@@ -37,6 +47,23 @@ expression: sorted(spec)
       }
     },
     "schemas": {
+      "ChangePasswordRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string"
+          },
+          "new_password": {
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "type": "object"
+      },
       "CreateProjectRequest": {
         "properties": {
           "description": {
@@ -100,6 +127,18 @@ expression: sorted(spec)
         },
         "required": [
           "title"
+        ],
+        "type": "object"
+      },
+      "ForgotPasswordRequest": {
+        "properties": {
+          "email": {
+            "example": "jane@example.com",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
         ],
         "type": "object"
       },
@@ -308,6 +347,14 @@ expression: sorted(spec)
                   "example": "jane@example.com",
                   "type": "string"
                 },
+                "email_verified_at": {
+                  "description": "When the email address was verified; `null` while unverified.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "id": {
                   "format": "uuid",
                   "type": "string"
@@ -486,12 +533,76 @@ expression: sorted(spec)
         ],
         "type": "object"
       },
+      "ResetPasswordRequest": {
+        "properties": {
+          "password": {
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "password"
+        ],
+        "type": "object"
+      },
       "Role": {
         "enum": [
           "user",
           "admin"
         ],
         "type": "string"
+      },
+      "SessionResponse": {
+        "description": "A logged-in device.",
+        "properties": {
+          "current": {
+            "description": "`true` for the session making this request.",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen_at": {
+            "description": "Last login or token refresh.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When the user logged in on this device.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "started_at",
+          "last_seen_at",
+          "expires_at",
+          "current"
+        ],
+        "type": "object"
       },
       "TaskPriority": {
         "enum": [
@@ -700,6 +811,14 @@ expression: sorted(spec)
             "example": "jane@example.com",
             "type": "string"
           },
+          "email_verified_at": {
+            "description": "When the email address was verified; `null` while unverified.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -729,6 +848,18 @@ expression: sorted(spec)
           "updated_at"
         ],
         "type": "object"
+      },
+      "VerifyEmailRequest": {
+        "description": "A token from an email link.",
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -741,7 +872,7 @@ expression: sorted(spec)
     }
   },
   "info": {
-    "description": "Production-ready REST API boilerplate in Rust (Axum, SeaORM, MongoDB).\n\n**Getting started in Swagger UI**\n\n1. `POST /api/v1/auth/register` to create an account.\n2. `POST /api/v1/auth/login` and copy `access_token`.\n3. Click **Authorize**, paste the token, and call any protected endpoint.\n\n**Conventions**\n\n* Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`).\n* Lists use cursor pagination: pass `next_cursor` back as `cursor`.\n* Every response carries an `x-request-id` header (send your own to correlate logs).\n* `/api/v1` is rate limited per client IP; `429` responses include `retry-after`.\n",
+    "description": "Production-ready REST API boilerplate in Rust (Axum, SeaORM, MongoDB).\n\n**Getting started in Swagger UI**\n\n1. `POST /api/v1/auth/register` to create an account.\n2. `POST /api/v1/auth/login` and copy `access_token`.\n3. Click **Authorize**, paste the token, and call any protected endpoint.\n\n**Conventions**\n\n* Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`).\n* Lists use cursor pagination: pass `next_cursor` back as `cursor`.\n* Every response carries an `x-request-id` header (send your own to correlate logs).\n* `/api/v1` is rate limited per client IP; `429` responses include `retry-after`.\n* Authenticated `POST`s accept an `Idempotency-Key` header: retrying with the same key returns the first response (`Idempotent-Replayed: true`) instead of repeating the action.\n",
     "license": {
       "identifier": "MIT",
       "name": "MIT"
@@ -751,6 +882,112 @@ expression: sorted(spec)
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/auth/change-password": {
+      "post": {
+        "description": "Every other session is signed out; the current one stays logged in.",
+        "operationId": "change_password",
+        "parameters": [
+          {
+            "description": "Unique key (1-255 chars) that makes a retry of this request return the first response instead of running it again. Stored per user for `security.idempotency_ttl_secs`; replays carry `Idempotent-Replayed: true`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Wrong current password or weak new one"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Change the caller's password.",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/auth/forgot-password": {
+      "post": {
+        "description": "Always answers `202`, whether or not the address is registered, so the\nendpoint cannot be used to find out who has an account.",
+        "operationId": "forgot_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "If the account exists, an email is on its way"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "Email a password reset link.",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "description": "Returns a short-lived JWT access token and a refresh token. In Swagger UI,\npaste `access_token` into **Authorize** to call protected endpoints.",
@@ -785,6 +1022,16 @@ expression: sorted(spec)
               }
             },
             "description": "Wrong credentials or disabled account"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Email not verified (only with `account.require_verified_email`)"
           },
           "422": {
             "content": {
@@ -846,6 +1093,50 @@ expression: sorted(spec)
         "summary": "Revoke a refresh token. Idempotent.",
         "tags": [
           "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/logout-all": {
+      "post": {
+        "operationId": "logout_all",
+        "parameters": [
+          {
+            "description": "Unique key (1-255 chars) that makes a retry of this request return the first response instead of running it again. Stored per user for `security.idempotency_ttl_secs`; replays carry `Idempotent-Replayed: true`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "All sessions signed out"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Sign out every device, including this one.",
+        "tags": [
+          "Account"
         ]
       }
     },
@@ -944,7 +1235,7 @@ expression: sorted(spec)
     },
     "/api/v1/auth/register": {
       "post": {
-        "description": "New accounts always get the `user` role. Admins are created with the CLI\n(`app create-admin`) or promoted by another admin.",
+        "description": "New accounts always get the `user` role. Admins are created with the CLI\n(`app create-admin`) or promoted by another admin. A verification email\nis sent to the address.",
         "operationId": "register",
         "requestBody": {
           "content": {
@@ -997,6 +1288,234 @@ expression: sorted(spec)
         "summary": "Create an account.",
         "tags": [
           "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/reset-password": {
+      "post": {
+        "description": "Signs out every session of the account.",
+        "operationId": "reset_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid or expired link, or weak password"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "Choose a new password with the token from the reset email.",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/auth/sessions": {
+      "get": {
+        "operationId": "list_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Active sessions"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "The caller's logged-in devices, most recently used first.",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/auth/sessions/{id}": {
+      "delete": {
+        "description": "Its refresh token stops working immediately; an access token it already\nholds stays valid until it expires (`jwt.access_ttl_secs`).",
+        "operationId": "revoke_session",
+        "parameters": [
+          {
+            "description": "Session id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session signed out"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such active session"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Sign out one device.",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "operationId": "verify_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            },
+            "description": "Email verified"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid or expired link"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "Confirm an email address with the token from the verification email.",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/auth/verify-email/resend": {
+      "post": {
+        "operationId": "resend_verification",
+        "parameters": [
+          {
+            "description": "Unique key (1-255 chars) that makes a retry of this request return the first response instead of running it again. Stored per user for `security.idempotency_ttl_secs`; replays carry `Idempotent-Replayed: true`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Email queued"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Email already verified"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Send a new verification email to the caller. Earlier links stop working.",
+        "tags": [
+          "Account"
         ]
       }
     },
@@ -1100,6 +1619,19 @@ expression: sorted(spec)
       },
       "post": {
         "operationId": "create_project",
+        "parameters": [
+          {
+            "description": "Unique key (1-255 chars) that makes a retry of this request return the first response instead of running it again. Stored per user for `security.idempotency_ttl_secs`; replays carry `Idempotent-Replayed: true`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1123,6 +1655,9 @@ expression: sorted(spec)
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
           },
           "422": {
             "content": {
@@ -1478,6 +2013,17 @@ expression: sorted(spec)
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Unique key (1-255 chars) that makes a retry of this request return the first response instead of running it again. Stored per user for `security.idempotency_ttl_secs`; replays carry `Idempotent-Replayed: true`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -1513,6 +2059,9 @@ expression: sorted(spec)
               }
             },
             "description": "No such project"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
           },
           "422": {
             "content": {
@@ -2065,6 +2614,10 @@ expression: sorted(spec)
     {
       "description": "Registration, login and token lifecycle",
       "name": "Auth"
+    },
+    {
+      "description": "Email verification, password reset and change, sessions",
+      "name": "Account"
     },
     {
       "description": "User administration",

@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 application.workspace = true
+async-trait.workspace = true
 axum = { version = "0.8", features = ["macros"] }
 base64.workspace = true
 chrono.workspace = true
@@ -19,10 +20,12 @@ figment = { version = "0.10", features = ["env", "toml"] }
 infra-memory.workspace = true
 infra-mongo = { workspace = true, optional = true }
 infra-sql = { workspace = true, optional = true }
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "rustls-platform-verifier", "ring", "hostname"] }
 metrics = "0.25"
 metrics-exporter-prometheus = { version = "0.19", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
 thiserror.workspace = true
 tokio.workspace = true
 tower = { version = "0.5", features = ["util"] }

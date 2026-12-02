@@ -40,7 +40,7 @@ fn contains_ci<C: ColumnTrait>(col: C, needle: &str) -> Expr {
 }
 
 /// Keyset condition + ordering on the UUID v7 primary key.
-fn keyset<C: ColumnTrait>(id: C, page: &PageRequest) -> (Condition, Order) {
+pub(crate) fn keyset<C: ColumnTrait>(id: C, page: &PageRequest) -> (Condition, Order) {
     let mut cond = Condition::all();
     let order = match page.dir {
         SortDir::Asc => {
@@ -192,15 +192,70 @@ impl TokenRepo for SqlStore {
             .map_err(map_err)
     }
 
-    async fn revoke_all_for_user(&self, user_id: Uuid, now: DateTime<Utc>) -> RepoResult<()> {
-        refresh_tokens::Entity::update_many()
+    async fn revoke_all_for_user(
+        &self,
+        user_id: Uuid,
+        except_session: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> RepoResult<()> {
+        let mut query = refresh_tokens::Entity::update_many()
+            .col_expr(refresh_tokens::Column::RevokedAt, Expr::value(now))
+            .filter(refresh_tokens::Column::UserId.eq(user_id))
+            .filter(refresh_tokens::Column::RevokedAt.is_null());
+        if let Some(keep) = except_session {
+            // `session_id <> keep` is NULL (not true) for legacy rows, so
+            // include those explicitly.
+            query = query.filter(
+                Condition::any()
+                    .add(refresh_tokens::Column::SessionId.ne(keep))
+                    .add(refresh_tokens::Column::SessionId.is_null()),
+            );
+        }
+        query.exec(&self.db).await.map(|_| ()).map_err(map_err)
+    }
+
+    async fn list_active_for_user(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> RepoResult<Vec<RefreshToken>> {
+        Ok(refresh_tokens::Entity::find()
+            .filter(refresh_tokens::Column::UserId.eq(user_id))
+            .filter(refresh_tokens::Column::RevokedAt.is_null())
+            .filter(refresh_tokens::Column::ExpiresAt.gt(now))
+            .order_by(refresh_tokens::Column::Id, Order::Desc)
+            .all(&self.db)
+            .await
+            .map_err(map_err)?
+            .into_iter()
+            .map(RefreshToken::from)
+            .collect())
+    }
+
+    async fn revoke_session(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> RepoResult<bool> {
+        let res = refresh_tokens::Entity::update_many()
             .col_expr(refresh_tokens::Column::RevokedAt, Expr::value(now))
             .filter(refresh_tokens::Column::UserId.eq(user_id))
             .filter(refresh_tokens::Column::RevokedAt.is_null())
+            .filter(
+                Condition::any()
+                    .add(refresh_tokens::Column::SessionId.eq(session_id))
+                    // Legacy rows: the token id is the session id.
+                    .add(
+                        Condition::all()
+                            .add(refresh_tokens::Column::SessionId.is_null())
+                            .add(refresh_tokens::Column::Id.eq(session_id)),
+                    ),
+            )
             .exec(&self.db)
             .await
-            .map(|_| ())
-            .map_err(map_err)
+            .map_err(map_err)?;
+        Ok(res.rows_affected > 0)
     }
 }
 

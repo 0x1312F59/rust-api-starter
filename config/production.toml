@@ -1,8 +1,15 @@
 # Applied when APP_ENV=production. Secrets come from the environment:
-#   DATABASE_URL, APP_JWT__SECRET, APP_DOCS__BASIC_AUTH
+#   DATABASE_URL, APP_JWT__SECRET, APP_DOCS__BASIC_AUTH,
+#   APP_MAIL__SMTP__HOST, APP_MAIL__SMTP__USERNAME, APP_MAIL__SMTP__PASSWORD
 
 [database]
 auto_migrate = false           # run `app migrate up` as a release step
+
+[mail]
+driver = "smtp"
+
+[security]
+hsts = true                    # assumes TLS in front of the API
 
 [cors]
 origins = []                   # set APP_CORS__ORIGINS='["https://app.example.com"]'

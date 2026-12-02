@@ -9,6 +9,8 @@ pub use sea_orm_migration::prelude::*;
 mod common;
 mod m20261201_000001_create_users;
 mod m20261201_000002_create_projects_tasks;
+mod m20261202_000003_accounts_jobs_idempotency;
+// xtask:migration-modules
 
 pub struct Migrator;
 
@@ -18,6 +20,8 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261201_000001_create_users::Migration),
             Box::new(m20261201_000002_create_projects_tasks::Migration),
+            Box::new(m20261202_000003_accounts_jobs_idempotency::Migration),
+            // xtask:migrations
         ]
     }
 }

@@ -6,7 +6,7 @@ use crate::{
         LoginRequest, LoginResponse, RefreshRequest, RegisterRequest, TokenResponse, UserResponse,
     },
     error::{ApiResult, ProblemDetails},
-    extract::{AuthUser, ValidJson},
+    extract::{AuthUser, ClientInfo, ValidJson},
     routes::PROBLEM,
     state::AppState,
 };
@@ -23,7 +23,8 @@ pub fn router() -> OpenApiRouter<AppState> {
 /// Create an account.
 ///
 /// New accounts always get the `user` role. Admins are created with the CLI
-/// (`app create-admin`) or promoted by another admin.
+/// (`app create-admin`) or promoted by another admin. A verification email
+/// is sent to the address.
 #[utoipa::path(
     post,
     path = "/auth/register",
@@ -44,6 +45,7 @@ pub async fn register(
         .auth
         .register(&req.email, &req.password, &req.name)
         .await?;
+    state.services.account.send_verification(&user).await?;
     Ok((StatusCode::CREATED, Json(user.into())))
 }
 
@@ -59,14 +61,20 @@ pub async fn register(
     responses(
         (status = 200, description = "Logged in", body = LoginResponse),
         (status = 401, description = "Wrong credentials or disabled account", body = ProblemDetails, content_type = PROBLEM),
+        (status = 403, description = "Email not verified (only with `account.require_verified_email`)", body = ProblemDetails, content_type = PROBLEM),
         (status = 422, description = "Invalid input", body = ProblemDetails, content_type = PROBLEM),
     )
 )]
 pub async fn login(
     State(state): State<AppState>,
+    ClientInfo(meta): ClientInfo,
     ValidJson(req): ValidJson<LoginRequest>,
 ) -> ApiResult<Json<LoginResponse>> {
-    let (user, pair) = state.services.auth.login(&req.email, &req.password).await?;
+    let (user, pair) = state
+        .services
+        .auth
+        .login(&req.email, &req.password, meta)
+        .await?;
     Ok(Json(LoginResponse {
         user: user.into(),
         tokens: pair.into(),
@@ -91,9 +99,14 @@ pub async fn login(
 )]
 pub async fn refresh(
     State(state): State<AppState>,
+    ClientInfo(meta): ClientInfo,
     ValidJson(req): ValidJson<RefreshRequest>,
 ) -> ApiResult<Json<TokenResponse>> {
-    let pair = state.services.auth.refresh(&req.refresh_token).await?;
+    let pair = state
+        .services
+        .auth
+        .refresh(&req.refresh_token, meta)
+        .await?;
     Ok(Json(pair.into()))
 }
 

@@ -1,6 +1,14 @@
 use std::net::SocketAddr;
 
-use api::{AppState, Config, bootstrap::Store, config::AppEnv};
+use std::time::Duration;
+
+use api::{
+    AppState, Config,
+    bootstrap::Store,
+    config::{AppEnv, MailDriver},
+    mail::MemoryMailer,
+};
+use application::EmailMessage;
 use domain::Role;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -29,6 +37,9 @@ pub async fn spawn_with(customize: impl FnOnce(&mut Config)) -> TestApp {
     };
     cfg.rate_limit.enabled = false;
     cfg.database.max_connections = 4;
+    cfg.mail.driver = MailDriver::Memory;
+    cfg.jobs.poll_interval_ms = 50;
+    cfg.account.frontend_url = "http://app.test".into();
 
     let dir = match std::env::var("TEST_DATABASE_URL") {
         Ok(url) => {
@@ -53,6 +64,11 @@ pub async fn spawn_with(customize: impl FnOnce(&mut Config)) -> TestApp {
     customize(&mut cfg);
 
     let state = AppState::from_config(cfg).await.expect("build app state");
+    // Each test runs a worker, as `app serve` would. Workers share the queue
+    // (and, with a shared database, each other's jobs); the memory mailer's
+    // outbox is process-wide, so every email still lands where tests look.
+    let worker = state.worker.clone();
+    tokio::spawn(async move { worker.run(std::future::pending()).await });
     let app = api::router(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -166,6 +182,11 @@ impl TestApp {
         self.session(&email).await
     }
 
+    /// Logs in an existing account (password `password123`).
+    pub async fn session_for(&self, email: &str) -> Session {
+        self.session(email).await
+    }
+
     async fn session(&self, email: &str) -> Session {
         let (status, body) = self.login(email, "password123").await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -176,6 +197,39 @@ impl TestApp {
             email: email.to_owned(),
         }
     }
+}
+
+/// Waits for the worker to deliver an email to `to` whose subject contains
+/// `subject`.
+pub async fn wait_email(to: &str, subject: &str) -> EmailMessage {
+    for _ in 0..200 {
+        if let Some(m) = MemoryMailer::global()
+            .sent_to(to)
+            .into_iter()
+            .rev()
+            .find(|m| m.subject.contains(subject))
+        {
+            return m;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("no `{subject}` email for {to}");
+}
+
+/// Like [`wait_email`], returning the token from the email's link.
+pub async fn email_token(to: &str, subject: &str) -> String {
+    let m = wait_email(to, subject).await;
+    let start = m.text.find("token=").expect("link with token") + "token=".len();
+    m.text[start..]
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+/// Number of emails delivered to `to` so far.
+pub fn emails_to(to: &str) -> usize {
+    MemoryMailer::global().sent_to(to).len()
 }
 
 /// Asserts the body is an RFC 9457 problem with the given status.

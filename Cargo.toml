@@ -9,6 +9,7 @@ members = [
     "crates/infra-mongo",
     "crates/api",
     "crates/cli",
+    "xtask",
 ]
 
 [workspace.package]

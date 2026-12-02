@@ -31,7 +31,8 @@ use crate::{
     config::{Config, CorsConfig, RateLimitConfig},
     docs::{self, ApiDoc},
     error::{self, ProblemDetails},
-    middleware::track_metrics,
+    idempotency,
+    middleware::{security_headers, track_metrics},
     routes,
     state::AppState,
     telemetry,
@@ -138,8 +139,13 @@ fn cors(cfg: &CorsConfig) -> CorsLayer {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, REQUEST_ID])
-        .expose_headers([REQUEST_ID, header::RETRY_AFTER])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            REQUEST_ID,
+            idempotency::HEADER,
+        ])
+        .expose_headers([REQUEST_ID, header::RETRY_AFTER, idempotency::REPLAYED])
         .max_age(Duration::from_secs(3600))
 }
 
@@ -175,6 +181,7 @@ pub fn router(state: AppState) -> Router {
         )
     };
 
+    let idempotency_layer = middleware::from_fn_with_state(state.clone(), idempotency::idempotency);
     app.fallback(error::not_found).with_state(state).layer(
         // Outermost first: the request id exists before tracing starts,
         // and is copied onto the response at the end.
@@ -182,6 +189,10 @@ pub fn router(state: AppState) -> Router {
             .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
             .layer(TraceLayer::new_for_http().make_span_with(request_id_span))
             .layer(PropagateRequestIdLayer::new(REQUEST_ID))
+            .layer(middleware::from_fn_with_state(
+                cfg.security.hsts,
+                security_headers,
+            ))
             .layer(middleware::from_fn(track_metrics))
             .layer(cors(&cfg.cors))
             .layer(CompressionLayer::new())
@@ -189,7 +200,8 @@ pub fn router(state: AppState) -> Router {
                 StatusCode::REQUEST_TIMEOUT,
                 cfg.request_timeout(),
             ))
-            .layer(DefaultBodyLimit::max(cfg.server.body_limit_bytes)),
+            .layer(DefaultBodyLimit::max(cfg.server.body_limit_bytes))
+            .layer(idempotency_layer),
     )
 }
 
@@ -197,6 +209,11 @@ pub fn router(state: AppState) -> Router {
 pub async fn serve(config: Config) -> anyhow::Result<()> {
     let addr = config.addr()?;
     let state = AppState::from_config(config).await?;
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let worker = state.config.jobs.embedded_worker.then(|| {
+        let runner = state.worker.clone();
+        tokio::spawn(async move { runner.run(stopped(stop_rx)).await })
+    });
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(
@@ -210,7 +227,22 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
     tracing::info!("server stopped");
+    let _ = stop_tx.send(true);
+    if let Some(handle) = worker {
+        let _ = handle.await;
+    }
     Ok(())
+}
+
+/// Runs only the job worker until SIGINT/SIGTERM (`app worker`).
+pub async fn run_worker(config: Config) -> anyhow::Result<()> {
+    let state = AppState::from_config(config).await?;
+    state.worker.run(shutdown_signal()).await;
+    Ok(())
+}
+
+async fn stopped(mut rx: tokio::sync::watch::Receiver<bool>) {
+    let _ = rx.wait_for(|stop| *stop).await;
 }
 
 async fn shutdown_signal() {

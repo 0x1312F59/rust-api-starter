@@ -8,11 +8,13 @@ pub mod docs;
 pub mod dto;
 pub mod error;
 pub mod extract;
+pub mod idempotency;
+pub mod mail;
 pub mod middleware;
 pub mod routes;
 pub mod state;
 pub mod telemetry;
 
-pub use app::{router, serve};
+pub use app::{router, run_worker, serve};
 pub use config::Config;
 pub use state::AppState;

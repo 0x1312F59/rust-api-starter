@@ -144,10 +144,7 @@ mod tests {
         let repos = MemoryStore::repos();
         let projects = ProjectService::new(repos.clone());
         let tasks = TaskService::new(repos);
-        let me = Actor {
-            id: new_id(),
-            role: Role::User,
-        };
+        let me = Actor::new(new_id(), Role::User);
 
         let p = projects
             .create(
@@ -185,10 +182,7 @@ mod tests {
         let repos = MemoryStore::repos();
         let projects = ProjectService::new(repos.clone());
         let tasks = TaskService::new(repos);
-        let me = Actor {
-            id: new_id(),
-            role: Role::User,
-        };
+        let me = Actor::new(new_id(), Role::User);
 
         let a = projects
             .create(

@@ -78,7 +78,7 @@ impl UserService {
         if deactivated {
             self.repos
                 .tokens
-                .revoke_all_for_user(user.id, user.updated_at)
+                .revoke_all_for_user(user.id, None, user.updated_at)
                 .await?;
         }
         Ok(user)

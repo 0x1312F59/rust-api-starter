@@ -8,7 +8,8 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{
-    Page, PageRequest, Project, ProjectFilter, RefreshToken, RepoError, Task, TaskFilter, User,
+    IdempotencyRecord, Job, OneTimeToken, Page, PageRequest, Project, ProjectFilter, RefreshToken,
+    RepoError, Task, TaskFilter, TokenPurpose, User,
 };
 
 pub type RepoResult<T> = Result<T, RepoError>;
@@ -48,7 +49,94 @@ pub trait TokenRepo: Send + Sync {
         now: DateTime<Utc>,
     ) -> RepoResult<bool>;
     async fn revoke(&self, id: Uuid, now: DateTime<Utc>) -> RepoResult<()>;
-    async fn revoke_all_for_user(&self, user_id: Uuid, now: DateTime<Utc>) -> RepoResult<()>;
+    /// Revokes every active token of the user, except those of
+    /// `except_session` when given.
+    async fn revoke_all_for_user(
+        &self,
+        user_id: Uuid,
+        except_session: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> RepoResult<()>;
+    /// Unrevoked, unexpired tokens of the user: one per live session.
+    async fn list_active_for_user(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> RepoResult<Vec<RefreshToken>>;
+    /// Revokes the session's active token. Returns `false` when the user has
+    /// no active session with that id.
+    async fn revoke_session(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> RepoResult<bool>;
+}
+
+#[async_trait]
+pub trait OneTimeTokenRepo: Send + Sync {
+    async fn insert(&self, token: &OneTimeToken) -> RepoResult<()>;
+    /// Atomically marks an unused, unexpired token as used and returns it.
+    /// `None` when the token is unknown, used, expired or of another purpose.
+    async fn consume(
+        &self,
+        token_hash: &str,
+        purpose: TokenPurpose,
+        now: DateTime<Utc>,
+    ) -> RepoResult<Option<OneTimeToken>>;
+    /// Marks all unused tokens of this purpose for the user as used.
+    async fn invalidate(
+        &self,
+        user_id: Uuid,
+        purpose: TokenPurpose,
+        now: DateTime<Utc>,
+    ) -> RepoResult<()>;
+}
+
+#[async_trait]
+pub trait JobRepo: Send + Sync {
+    async fn enqueue(&self, job: &Job) -> RepoResult<()>;
+    /// Claims up to `limit` runnable jobs: pending ones whose `run_at` has
+    /// passed, and running ones whose lock expired. Each claimed job is set
+    /// to `running`, locked until `lock_until`, and its `attempts` is
+    /// incremented. A job is never handed to two concurrent callers.
+    async fn claim(
+        &self,
+        now: DateTime<Utc>,
+        lock_until: DateTime<Utc>,
+        limit: u32,
+    ) -> RepoResult<Vec<Job>>;
+    async fn complete(&self, id: Uuid, now: DateTime<Utc>) -> RepoResult<()>;
+    /// Puts the job back to `pending`, runnable from `run_at`.
+    async fn reschedule(
+        &self,
+        id: Uuid,
+        error: &str,
+        run_at: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> RepoResult<()>;
+    /// Gives up on the job for good.
+    async fn fail(&self, id: Uuid, error: &str, now: DateTime<Utc>) -> RepoResult<()>;
+    async fn find(&self, id: Uuid) -> RepoResult<Option<Job>>;
+    /// Deletes `done`/`failed` jobs last updated before `before`.
+    async fn purge_finished(&self, before: DateTime<Utc>) -> RepoResult<u64>;
+}
+
+#[async_trait]
+pub trait IdempotencyRepo: Send + Sync {
+    /// Stores `record` if its key is new (or the old one expired) and returns
+    /// `None`; otherwise returns the existing record untouched.
+    async fn begin(&self, record: &IdempotencyRecord) -> RepoResult<Option<IdempotencyRecord>>;
+    async fn complete(
+        &self,
+        key: &str,
+        status: u16,
+        content_type: Option<&str>,
+        body: &str,
+    ) -> RepoResult<()>;
+    /// Forgets an in-progress key so the client may retry (after a 5xx).
+    async fn release(&self, key: &str) -> RepoResult<()>;
+    async fn purge_expired(&self, now: DateTime<Utc>) -> RepoResult<u64>;
 }
 
 #[async_trait]
@@ -90,20 +178,51 @@ pub struct Repos {
     pub tokens: Arc<dyn TokenRepo>,
     pub projects: Arc<dyn ProjectRepo>,
     pub tasks: Arc<dyn TaskRepo>,
+    pub one_time_tokens: Arc<dyn OneTimeTokenRepo>,
+    pub jobs: Arc<dyn JobRepo>,
+    pub idempotency: Arc<dyn IdempotencyRepo>,
+    // xtask:repos-fields
 }
 
 impl Repos {
     /// Builds a [`Repos`] from one value that implements every port.
-    pub fn from_single<R>(repo: Arc<R>) -> Self
-    where
-        R: Database + UserRepo + TokenRepo + ProjectRepo + TaskRepo + 'static,
-    {
+    pub fn from_single<R: AllRepos + 'static>(repo: Arc<R>) -> Self {
         Self {
             db: repo.clone(),
             users: repo.clone(),
             tokens: repo.clone(),
             projects: repo.clone(),
-            tasks: repo,
+            tasks: repo.clone(),
+            one_time_tokens: repo.clone(),
+            jobs: repo.clone(),
+            idempotency: repo.clone(),
+            // xtask:repos-init
         }
     }
+}
+
+/// Every repository port. A backend implements all of them on one type and
+/// passes it to [`Repos::from_single`].
+pub trait AllRepos:
+    Database
+    + UserRepo
+    + TokenRepo
+    + ProjectRepo
+    + TaskRepo
+    + OneTimeTokenRepo
+    + JobRepo
+    + IdempotencyRepo // xtask:all-repos
+{
+}
+
+impl<T> AllRepos for T where
+    T: Database
+        + UserRepo
+        + TokenRepo
+        + ProjectRepo
+        + TaskRepo
+        + OneTimeTokenRepo
+        + JobRepo
+        + IdempotencyRepo // xtask:all-repos-impl
+{
 }
